@@ -1,1 +1,9 @@
 .plot/env
+.plot/agent-prompt.txt
+web/node_modules/
+web/dist/
+data/
+bin/
+*.db
+*.db-shm
+*.db-wal

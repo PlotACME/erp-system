@@ -1,0 +1,16 @@
+schema = 1
+
+[tools]
+go = "1.26.0"
+node = "22.23.2"
+
+[server]
+protocol = "http"
+port = 3000
+
+[tasks]
+install = "go mod download && npm --prefix web ci --include=dev"
+build = "scripts/build.sh"
+start = "scripts/start.sh"
+check = "scripts/check.sh"
+test = "go test ./... && npm --prefix web test"

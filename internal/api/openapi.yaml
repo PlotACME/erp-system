@@ -1,0 +1,551 @@
+openapi: 3.1.0
+info:
+  title: ACME-ERP API
+  version: 1.0.0
+  description: |
+    REST API for the ACME-ERP workspace. The Products API and Orders API
+    realize the REST constraint of the ERP design. All routes except health
+    and sign-in require a bearer token issued by POST /api/auth/login.
+servers:
+  - url: /api
+security:
+  - bearerAuth: []
+tags:
+  - name: Authentication
+  - name: Dashboard
+  - name: Products
+  - name: Product families
+  - name: Orders
+paths:
+  /health:
+    get:
+      tags: [Dashboard]
+      summary: Service health
+      security: []
+      responses:
+        '200':
+          description: The API is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, const: ok }
+                  service: { type: string, const: ACME-ERP }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in and receive a JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Read the current user
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /users:
+    get:
+      tags: [Authentication]
+      summary: List workspace users
+      responses:
+        '200':
+          description: Workspace users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /dashboard:
+    get:
+      tags: [Dashboard]
+      summary: Read overview metrics
+      responses:
+        '200':
+          description: Dashboard metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummary'
+  /products:
+    get:
+      tags: [Products]
+      summary: Search and filter products
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: familyId, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/ProductCategory' } }
+        - { name: status, in: query, schema: { type: string, enum: [active, archived] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Paged products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductList'
+    post:
+      tags: [Products]
+      summary: Create a product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '201':
+          description: Product created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Products]
+      summary: Read a product
+      responses:
+        '200':
+          description: Product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Products]
+      summary: Update a product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '200':
+          description: Product updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Products]
+      summary: Delete a product
+      responses:
+        '204':
+          description: Product deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /product-families:
+    get:
+      tags: [Product families]
+      summary: List product families
+      responses:
+        '200':
+          description: Product families
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductFamily'
+    post:
+      tags: [Product families]
+      summary: Create a product family
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductFamilyInput'
+      responses:
+        '201':
+          description: Product family created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductFamily'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /product-families/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Product families]
+      summary: Read a product family
+      responses:
+        '200':
+          description: Product family
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductFamily'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Product families]
+      summary: Update a product family
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductFamilyInput'
+      responses:
+        '200':
+          description: Product family updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductFamily'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Product families]
+      summary: Delete a product family
+      responses:
+        '204':
+          description: Product family deleted
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List orders
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+    post:
+      tags: [Orders]
+      summary: Create an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '201':
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Orders]
+      summary: Read an order
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /orders/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Orders]
+      summary: Change an order status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: '#/components/schemas/OrderStatus'
+      responses:
+        '200':
+          description: Order updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Administrator access required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Resource conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message]
+          properties:
+            message: { type: string }
+            requestId: { type: string }
+    User:
+      type: object
+      required: [id, name, email, role, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [admin, staff] }
+        createdAt: { type: string, format: date-time }
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string }
+        user:
+          $ref: '#/components/schemas/User'
+    ProductCategory:
+      type: string
+      enum: [Everyday Goods, Explosives & Weapons, Vehicles & Gadgets]
+    ProductFamily:
+      type: object
+      required: [id, name, description, productCount, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        productCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProductFamilyInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 1000 }
+    Product:
+      type: object
+      required: [id, name, sku, category, priceCents, currency, stock, status, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sku: { type: string }
+        description: { type: string }
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        familyId: { type: string, nullable: true }
+        familyName: { type: string, nullable: true }
+        priceCents: { type: integer, minimum: 0 }
+        currency: { type: string, default: USD }
+        stock: { type: integer, minimum: 0 }
+        status: { type: string, enum: [active, archived] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProductInput:
+      type: object
+      required: [name, sku, category, priceCents]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 160 }
+        sku: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 2000 }
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        familyId: { type: string, nullable: true }
+        priceCents: { type: integer, minimum: 0 }
+        currency: { type: string, default: USD }
+        stock: { type: integer, minimum: 0 }
+        status: { type: string, enum: [active, archived] }
+    ProductList:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+    OrderStatus:
+      type: string
+      enum: [pending, confirmed, fulfilled, cancelled]
+    OrderItemInput:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: string }
+        quantity: { type: integer, minimum: 1 }
+    OrderInput:
+      type: object
+      required: [customerName, customerEmail, items]
+      properties:
+        customerName: { type: string, minLength: 1 }
+        customerEmail: { type: string, format: email }
+        notes: { type: string, maxLength: 1000 }
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OrderItemInput'
+    OrderItem:
+      type: object
+      required: [id, productName, sku, unitPriceCents, quantity, subtotalCents]
+      properties:
+        id: { type: string }
+        productId: { type: string }
+        productName: { type: string }
+        sku: { type: string }
+        unitPriceCents: { type: integer }
+        quantity: { type: integer }
+        subtotalCents: { type: integer }
+    Order:
+      type: object
+      required: [id, orderNumber, customerName, customerEmail, status, totalCents, currency, items, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        orderNumber: { type: string }
+        customerName: { type: string }
+        customerEmail: { type: string, format: email }
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        notes: { type: string }
+        totalCents: { type: integer }
+        currency: { type: string }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    StatusStat:
+      type: object
+      required: [status, count]
+      properties:
+        status: { type: string }
+        count: { type: integer }
+    DashboardSummary:
+      type: object
+      required: [productCount, familyCount, orderCount, pendingOrderCount, revenueCents, lowStockCount, recentOrders, lowStockProducts]
+      properties:
+        productCount: { type: integer }
+        familyCount: { type: integer }
+        orderCount: { type: integer }
+        pendingOrderCount: { type: integer }
+        revenueCents: { type: integer }
+        lowStockCount: { type: integer }
+        recentOrders:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        lowStockProducts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        ordersByStatus:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatusStat'
