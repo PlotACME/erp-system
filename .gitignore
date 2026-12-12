@@ -1,1 +1,9 @@
 .plot/env
+
+# Node
+node_modules/
+web/dist/
+
+# Go
+bin/
+acme-erp

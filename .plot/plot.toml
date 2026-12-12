@@ -1,0 +1,16 @@
+schema = 1
+
+[tools]
+go = "1.27.5"
+node = "22.23.2"
+
+[server]
+protocol = "http"
+port = 3000
+
+[tasks]
+install = "go mod download && npm --prefix web ci"
+build = "npm --prefix web run build && go build -o bin/acme-erp ."
+start = "scripts/start.sh"
+check = "go vet ./... && npm --prefix web run check"
+test = "go test ./... && npm --prefix web run test"
