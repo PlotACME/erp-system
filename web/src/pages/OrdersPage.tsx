@@ -20,7 +20,11 @@ export function OrdersPage() {
         </div>
       </div>
       <div className="empty-state">
-        {count === null ? "Loading…" : "No orders yet — the model defines no order data object for ERP v1."}
+        {count === null
+          ? "Loading…"
+          : count === 0
+            ? "No orders yet."
+            : `${count} ${count === 1 ? "order" : "orders"} captured.`}
       </div>
     </div>
   );

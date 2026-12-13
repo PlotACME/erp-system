@@ -82,3 +82,86 @@ func TestUserConflict(t *testing.T) {
 		t.Fatalf("want ErrConflict for duplicate username, got %v", err)
 	}
 }
+
+func TestCreateOrderSnapshotsProductsAndShipping(t *testing.T) {
+	s := New()
+	order, err := s.CreateOrder(model.CreateOrderRequest{
+		Customer: model.OrderCustomer{Name: "  Ada Lovelace ", Email: " Ada@Example.com "},
+		Shipping: model.ShippingAddress{
+			Address:    " 1 ACME Way ",
+			City:       " Springfield ",
+			PostalCode: " 12345 ",
+			Country:    " United States ",
+		},
+		Items: []model.OrderItemInput{{ProductID: "acme-tote-01", Quantity: 2}},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+
+	if order.ID == 0 || order.Number == "" {
+		t.Fatalf("expected generated id and number, got %+v", order)
+	}
+	if order.Status != model.OrderProcessing {
+		t.Fatalf("want %q, got %q", model.OrderProcessing, order.Status)
+	}
+	if order.Customer.Name != "Ada Lovelace" || order.Customer.Email != "ada@example.com" {
+		t.Fatalf("unexpected customer: %+v", order.Customer)
+	}
+	if order.Shipping.Address != "1 ACME Way" || order.Shipping.PostalCode != "12345" {
+		t.Fatalf("unexpected shipping: %+v", order.Shipping)
+	}
+	if len(order.Items) != 1 {
+		t.Fatalf("want 1 item, got %d", len(order.Items))
+	}
+	item := order.Items[0]
+	if item.ProductID != "acme-tote-01" || item.Name != "Everyday Tote" || item.Quantity != 2 {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+	if item.UnitPrice != 48 || item.LineTotal != 96 || order.Total != 96 {
+		t.Fatalf("unexpected totals: item=%+v order=%+v", item, order)
+	}
+
+	stored, err := s.GetOrder(order.ID)
+	if err != nil {
+		t.Fatalf("GetOrder: %v", err)
+	}
+	if stored.Customer.Email != order.Customer.Email || stored.Total != order.Total {
+		t.Fatalf("stored order mismatch: %+v", stored)
+	}
+}
+
+func TestCreateOrderRejectsUnknownProduct(t *testing.T) {
+	s := New()
+	_, err := s.CreateOrder(model.CreateOrderRequest{
+		Customer: model.OrderCustomer{Name: "Ada", Email: "ada@example.com"},
+		Shipping: model.ShippingAddress{Address: "1 ACME Way", City: "Springfield", PostalCode: "12345", Country: "US"},
+		Items:    []model.OrderItemInput{{ProductID: "missing-product", Quantity: 1}},
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestListOrdersFiltersByCustomer(t *testing.T) {
+	s := New()
+	create := func(email string) {
+		if _, err := s.CreateOrder(model.CreateOrderRequest{
+			Customer: model.OrderCustomer{Name: "Customer", Email: email},
+			Shipping: model.ShippingAddress{Address: "1 ACME Way", City: "Springfield", PostalCode: "12345", Country: "US"},
+			Items:    []model.OrderItemInput{{ProductID: "acme-mug-02", Quantity: 1}},
+		}); err != nil {
+			t.Fatalf("CreateOrder(%s): %v", email, err)
+		}
+	}
+	create("one@example.com")
+	create("two@example.com")
+
+	orders := s.ListOrders("ONE@example.com")
+	if len(orders) != 1 || orders[0].Customer.Email != "one@example.com" {
+		t.Fatalf("unexpected filtered orders: %+v", orders)
+	}
+	if all := s.ListOrders(""); len(all) != 2 {
+		t.Fatalf("want 2 orders without a filter, got %d", len(all))
+	}
+}
