@@ -6,8 +6,13 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"acme-erp/internal/model"
 )
@@ -24,10 +29,12 @@ type Store struct {
 	users      map[int]*model.User
 	categories map[int]*model.ProductCategory
 	products   map[int]*model.Product
+	orders     map[int64]*model.Order
 
 	nextUserID     int
 	nextCategoryID int
 	nextProductID  int
+	nextOrderID    int64
 }
 
 // New returns a Store seeded with the product categories the model defines
@@ -37,6 +44,7 @@ func New() *Store {
 		users:      map[int]*model.User{},
 		categories: map[int]*model.ProductCategory{},
 		products:   map[int]*model.Product{},
+		orders:     map[int64]*model.Order{},
 	}
 	s.Seed()
 	return s
@@ -54,11 +62,15 @@ func (s *Store) Seed() {
 	}
 
 	seedProducts := []model.Product{
-		{Name: "Office Chair", SKU: "EG-001", Description: "Ergonomic office chair", Price: 249.00, Stock: 40, CategoryID: 1},
-		{Name: "Safety Goggles", SKU: "EW-001", Description: "Impact-resistant safety goggles", Price: 19.50, Stock: 500, CategoryID: 2},
-		{Name: "Blasting Caps", SKU: "EW-002", Description: "Detonator caps for controlled demolition", Price: 8.75, Stock: 1200, CategoryID: 2},
-		{Name: "Utility Drone", SKU: "VG-001", Description: "Quadcopter for inspection tasks", Price: 1299.00, Stock: 15, CategoryID: 3},
-		{Name: "Electric Scooter", SKU: "VG-002", Description: "Foldable commuter scooter", Price: 899.00, Stock: 25, CategoryID: 3},
+		{Slug: "acme-tote-01", Name: "Everyday Tote", SKU: "ACME-TOTE-01", Description: "A sturdy, unbleached cotton tote with reinforced handles and room for the daily essentials.", Price: 48.00, Currency: "USD", Stock: 24, CategoryID: 1},
+		{Slug: "acme-mug-02", Name: "Stoneware Mug", SKU: "ACME-MUG-02", Description: "Hand-glazed stoneware with a comfortable handle and a warm, speckled finish.", Price: 22.00, Currency: "USD", Stock: 64, CategoryID: 1},
+		{Slug: "acme-throw-03", Name: "Linen Throw", SKU: "ACME-THROW-03", Description: "A lightweight, breathable linen throw woven in a soft natural palette.", Price: 89.00, Currency: "USD", Stock: 12, CategoryID: 1},
+		{Slug: "acme-multitool-04", Name: "Pocket Multitool", SKU: "ACME-MULTITOOL-04", Description: "Ten essential tools in a compact stainless-steel frame that fits in your pocket.", Price: 54.00, Currency: "USD", Stock: 38, CategoryID: 3},
+		{Slug: "acme-powerbank-05", Name: "Solar Power Bank", SKU: "ACME-POWERBANK-05", Description: "A rugged 20,000 mAh power bank with fold-out solar charging panels for off-grid days.", Price: 79.00, Currency: "USD", Stock: 17, CategoryID: 3},
+		{Slug: "acme-dashcam-06", Name: "Compact Dash Cam", SKU: "ACME-DASHCAM-06", Description: "A discreet 1440p dash cam with night vision and reliable loop recording.", Price: 129.00, Currency: "USD", Stock: 9, CategoryID: 3},
+		{Slug: "acme-flares-07", Name: "Signal Flare Pack", SKU: "ACME-FLARES-07", Description: "A weatherproof three-pack of long-burning signal flares for outdoor safety.", Price: 34.00, Currency: "USD", Stock: 45, CategoryID: 2},
+		{Slug: "acme-case-08", Name: "Range Safety Case", SKU: "ACME-CASE-08", Description: "A lockable, impact-resistant case sized for tools and range accessories.", Price: 67.00, Currency: "USD", Stock: 21, CategoryID: 2},
+		{Slug: "acme-compass-09", Name: "Precision Compass", SKU: "ACME-COMPASS-09", Description: "A luminous, shock-resistant compass with a machined aluminum bezel.", Price: 42.00, Currency: "USD", Stock: 30, CategoryID: 2},
 	}
 	for i := range seedProducts {
 		s.nextProductID++
@@ -244,6 +256,154 @@ func (s *Store) DeleteProduct(id int) error {
 	}
 	delete(s.products, id)
 	return nil
+}
+
+// CreateOrder prices an order from the product catalog and stores it.
+func (s *Store) CreateOrder(input model.CreateOrderRequest) (*model.Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	customerName := strings.TrimSpace(input.Customer.Name)
+	customerEmail := strings.ToLower(strings.TrimSpace(input.Customer.Email))
+	shipping := model.ShippingAddress{
+		Address:    strings.TrimSpace(input.Shipping.Address),
+		City:       strings.TrimSpace(input.Shipping.City),
+		PostalCode: strings.TrimSpace(input.Shipping.PostalCode),
+		Country:    strings.TrimSpace(input.Shipping.Country),
+	}
+
+	if customerName == "" || customerEmail == "" {
+		return nil, fmt.Errorf("%w: customer name and email are required", ErrConflict)
+	}
+	if shipping.Address == "" || shipping.City == "" || shipping.PostalCode == "" || shipping.Country == "" {
+		return nil, fmt.Errorf("%w: a complete shipping address is required", ErrConflict)
+	}
+	if len(input.Items) == 0 {
+		return nil, fmt.Errorf("%w: order needs at least one item", ErrConflict)
+	}
+	if len(input.Items) > 50 {
+		return nil, fmt.Errorf("%w: order has too many items", ErrConflict)
+	}
+
+	lines := make([]model.OrderItem, 0, len(input.Items))
+	var subtotal float64
+	currency := "USD"
+	for _, item := range input.Items {
+		if item.Quantity < 1 || item.Quantity > 99 {
+			return nil, fmt.Errorf("%w: item quantity must be between 1 and 99", ErrConflict)
+		}
+		product, err := s.productForOrderLocked(item.ProductID)
+		if err != nil {
+			return nil, err
+		}
+		lineTotal := product.Price * float64(item.Quantity)
+		subtotal += lineTotal
+		currency = product.Currency
+		lines = append(lines, model.OrderItem{
+			ProductID: product.Slug,
+			Name:      product.Name,
+			UnitPrice: product.Price,
+			Quantity:  item.Quantity,
+			LineTotal: roundMoney(lineTotal),
+			Currency:  product.Currency,
+		})
+	}
+
+	s.nextOrderID++
+	id := s.nextOrderID
+	now := time.Now().UTC()
+	order := &model.Order{
+		ID:     id,
+		Number: fmt.Sprintf("ORD-%s-%04d", now.Format("20060102"), id),
+		Status: model.OrderProcessing,
+		Customer: model.OrderCustomer{
+			Name:  customerName,
+			Email: customerEmail,
+		},
+		Shipping: shipping,
+		Items:    lines,
+		Subtotal: roundMoney(subtotal),
+		Total:    roundMoney(subtotal),
+		Currency: currency,
+		PlacedAt: now.Unix(),
+	}
+	s.orders[id] = cloneOrder(order)
+	return cloneOrder(order), nil
+}
+
+// ListOrders returns orders newest first, optionally filtered by customer email.
+func (s *Store) ListOrders(customerEmail string) []*model.Order {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	email := strings.ToLower(strings.TrimSpace(customerEmail))
+	out := make([]*model.Order, 0, len(s.orders))
+	for _, order := range s.orders {
+		if email == "" || strings.EqualFold(order.Customer.Email, email) {
+			out = append(out, cloneOrder(order))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PlacedAt == out[j].PlacedAt {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].PlacedAt > out[j].PlacedAt
+	})
+	return out
+}
+
+// GetOrder returns a single order.
+func (s *Store) GetOrder(id int64) (*model.Order, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	order, ok := s.orders[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneOrder(order), nil
+}
+
+// UpdateOrderStatus changes an order's workflow status.
+func (s *Store) UpdateOrderStatus(id int64, status string) (*model.Order, error) {
+	switch status {
+	case model.OrderProcessing, model.OrderConfirmed, model.OrderFulfilled, model.OrderCancelled:
+	default:
+		return nil, fmt.Errorf("%w: invalid order status", ErrConflict)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order, ok := s.orders[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	order.Status = status
+	return cloneOrder(order), nil
+}
+
+func (s *Store) productForOrderLocked(productID string) (*model.Product, error) {
+	productID = strings.TrimSpace(productID)
+	for _, product := range s.products {
+		if product.Slug == productID {
+			return product, nil
+		}
+	}
+	if id, err := strconv.Atoi(productID); err == nil {
+		if product, ok := s.products[id]; ok {
+			return product, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: product %s", ErrNotFound, productID)
+}
+
+func roundMoney(value float64) float64 {
+	return math.Round(value*100) / 100
+}
+
+func cloneOrder(o *model.Order) *model.Order {
+	c := *o
+	c.Items = append([]model.OrderItem(nil), o.Items...)
+	return &c
 }
 
 func cloneUser(u *model.User) *model.User {

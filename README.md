@@ -43,5 +43,34 @@ account from the login screen.
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
 - `GET|POST /api/products`, `GET|PUT|DELETE /api/products/:id`
 - `GET|POST /api/product-categories`, `PUT|DELETE /api/product-categories/:id`
-- `GET /api/orders` — the model defines no order data object for ERP v1, so
-  this returns an empty result set.
+- `GET|POST /api/orders`, `GET /api/orders/:id`, `PATCH /api/orders/:id/status`
+
+### Orders API
+
+Orders are captured with customer details, a shipping address and product
+lines. Prices and totals are computed from the product catalog at capture
+time. Products are addressed by their website slug (for example
+`acme-tote-01`), so the same catalog identifiers used by the ACME website can
+be submitted.
+
+```json
+POST /api/orders
+{
+  "customer": { "name": "Ada Lovelace", "email": "ada@example.com" },
+  "shipping": {
+    "address": "1 ACME Way",
+    "city": "Springfield",
+    "postal_code": "12345",
+    "country": "United States"
+  },
+  "items": [{ "product_id": "acme-tote-01", "quantity": 2 }]
+}
+```
+
+`GET /api/orders` accepts an optional `customerEmail` query parameter and
+returns `{ "orders": [...], "total": n }`. `GET /api/orders/:id` returns a
+single order. `PATCH /api/orders/:id/status` accepts `processing`,
+`confirmed`, `fulfilled` or `cancelled`.
+
+All Orders API routes require `Authorization: Bearer <token>` from
+`POST /api/auth/login`.

@@ -108,5 +108,7 @@ export function deleteCategory(id: number) {
 // Orders API
 
 export function listOrders() {
-  return request<unknown[]>("/api/orders");
+  return request<{ orders: unknown[]; total: number }>("/api/orders").then(
+    (response) => response.orders,
+  );
 }

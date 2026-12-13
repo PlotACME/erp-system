@@ -5,6 +5,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 
@@ -45,10 +46,12 @@ func RegisterRoutes(e *echo.Echo, st *store.Store, a *auth.Service) {
 	categories.PUT("/:id", s.updateCategory)
 	categories.DELETE("/:id", s.deleteCategory)
 
-	// Orders API. The model defines no order data object, so v1 exposes the
-	// interface with an empty result set rather than inventing a domain type.
+	// Orders API
 	orders := e.Group("/api/orders", s.requireAuth)
 	orders.GET("", s.listOrders)
+	orders.POST("", s.createOrder)
+	orders.GET("/:id", s.getOrder)
+	orders.PATCH("/:id/status", s.updateOrderStatus)
 }
 
 // requireAuth rejects requests without a valid bearer token.
@@ -151,12 +154,22 @@ func (s *Server) getProduct(c echo.Context) error {
 }
 
 type productInput struct {
+	Slug        string  `json:"slug"`
 	Name        string  `json:"name"`
 	SKU         string  `json:"sku"`
 	Description string  `json:"description"`
 	Price       float64 `json:"price"`
+	Currency    string  `json:"currency"`
 	Stock       int     `json:"stock"`
 	CategoryID  int     `json:"categoryId"`
+}
+
+func currencyOrUSD(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if value == "" {
+		return "USD"
+	}
+	return value
 }
 
 func (s *Server) createProduct(c echo.Context) error {
@@ -165,10 +178,12 @@ func (s *Server) createProduct(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "name is required"})
 	}
 	p, err := s.store.CreateProduct(&model.Product{
+		Slug:        strings.TrimSpace(in.Slug),
 		Name:        in.Name,
 		SKU:         in.SKU,
 		Description: in.Description,
 		Price:       in.Price,
+		Currency:    currencyOrUSD(in.Currency),
 		Stock:       in.Stock,
 		CategoryID:  in.CategoryID,
 	})
@@ -191,10 +206,12 @@ func (s *Server) updateProduct(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "name is required"})
 	}
 	p, err := s.store.UpdateProduct(id, &model.Product{
+		Slug:        strings.TrimSpace(in.Slug),
 		Name:        in.Name,
 		SKU:         in.SKU,
 		Description: in.Description,
 		Price:       in.Price,
+		Currency:    currencyOrUSD(in.Currency),
 		Stock:       in.Stock,
 		CategoryID:  in.CategoryID,
 	})
@@ -272,10 +289,114 @@ func (s *Server) deleteCategory(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// listOrders returns the Orders API's empty result set: the model defines no
-// order data object for ERP v1.
+// listOrders returns the captured orders, optionally scoped to one customer.
 func (s *Server) listOrders(c echo.Context) error {
-	return c.JSON(http.StatusOK, []any{})
+	orders := s.store.ListOrders(c.QueryParam("customerEmail"))
+	return c.JSON(http.StatusOK, map[string]any{"orders": orders, "total": len(orders)})
+}
+
+// createOrder captures an order and prices it from the catalog.
+func (s *Server) createOrder(c echo.Context) error {
+	var in model.CreateOrderRequest
+	if err := c.Bind(&in); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "enter valid order details"})
+	}
+	if message := validateOrder(&in); message != "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": message})
+	}
+
+	order, err := s.store.CreateOrder(in)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "one of the selected products no longer exists"})
+		case errors.Is(err, store.ErrConflict):
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": ")})
+		default:
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+	}
+	return c.JSON(http.StatusCreated, order)
+}
+
+func (s *Server) getOrder(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id"})
+	}
+	order, err := s.store.GetOrder(id)
+	if err != nil {
+		return s.notFound(c, err)
+	}
+	return c.JSON(http.StatusOK, order)
+}
+
+func (s *Server) updateOrderStatus(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id"})
+	}
+	var in struct {
+		Status string `json:"status"`
+	}
+	if err := c.Bind(&in); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "enter a valid order status"})
+	}
+	order, err := s.store.UpdateOrderStatus(id, strings.ToLower(strings.TrimSpace(in.Status)))
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "status must be processing, confirmed, fulfilled or cancelled"})
+		}
+		return s.notFound(c, err)
+	}
+	return c.JSON(http.StatusOK, order)
+}
+
+func validateOrder(in *model.CreateOrderRequest) string {
+	in.Customer.Name = strings.TrimSpace(in.Customer.Name)
+	in.Customer.Email = strings.ToLower(strings.TrimSpace(in.Customer.Email))
+	in.Shipping.Address = strings.TrimSpace(in.Shipping.Address)
+	in.Shipping.City = strings.TrimSpace(in.Shipping.City)
+	in.Shipping.PostalCode = strings.TrimSpace(in.Shipping.PostalCode)
+	in.Shipping.Country = strings.TrimSpace(in.Shipping.Country)
+
+	if in.Customer.Name == "" {
+		return "customer name is required"
+	}
+	if in.Customer.Email == "" {
+		return "customer email is required"
+	}
+	if _, err := mail.ParseAddress(in.Customer.Email); err != nil {
+		return "enter a valid customer email"
+	}
+	if in.Shipping.Address == "" {
+		return "shipping address is required"
+	}
+	if in.Shipping.City == "" {
+		return "shipping city is required"
+	}
+	if in.Shipping.PostalCode == "" {
+		return "shipping postal code is required"
+	}
+	if in.Shipping.Country == "" {
+		return "shipping country is required"
+	}
+	if len(in.Items) == 0 {
+		return "add at least one product to the order"
+	}
+	if len(in.Items) > 50 {
+		return "orders can contain at most 50 items"
+	}
+	for i := range in.Items {
+		in.Items[i].ProductID = strings.TrimSpace(in.Items[i].ProductID)
+		if in.Items[i].ProductID == "" {
+			return "every order item needs a product"
+		}
+		if in.Items[i].Quantity < 1 || in.Items[i].Quantity > 99 {
+			return "every order item needs a quantity between 1 and 99"
+		}
+	}
+	return ""
 }
 
 func (s *Server) notFound(c echo.Context, err error) error {
